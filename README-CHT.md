@@ -16,7 +16,7 @@ InputMethodKit 的歷史可追溯到 macOS 10.5 Leopard——早於 ARC、Sandbo
 - **具體的、可空性標註的型別** 而非裸露的 `id` 指標
 - **完整的 Swift 6 並行支援**
 - **完整的 InputMethodKit 介面** 以及安全使用的改進
-- **修補過的控制器生命週期**（以 `-fno-objc-arc` 編譯）：位址索引的存活追蹤、孤兒控制器剔除、延遲拆除、客體連線終止，以及四枚僅供診斷的 kill switch
+- **修補過的控制器生命週期**（以 `-fno-objc-arc` 編譯）：位址索引的存活追蹤、具裝飾器感知之診斷剔除（預設停用）、延遲拆除，以及兩枚僅供診斷的開關
 
 ## 為什麼使用 IMKInputSessionController？
 
@@ -48,9 +48,9 @@ IMKSwift 重新匯出並增強了以下 InputMethodKit 元件：
 本套件另附一層 Objective-C（`IMKSwiftModernHeaders`，以 `-fno-objc-arc` 編譯），處理那些改標頭永遠碰不到的事：
 
 - 每一枚存活的控制器都以原始位址登記於 `IMKControllerLifetimeTracker`；
-- 孤兒控制器會被從 IMKServer 的私有 `_controllers` 字典中剔除，其持有的客體連線包裝物件亦一併終止；
+- 孤兒控制器可經選擇性診斷開關自 IMKServer 的私有 `_controllers` 字典剔除（預設停用，因 IMK 自身之 XPC 失效佇列會同期改動同一字典）；客體連線包裝之終止交還 IMK 自理；
 - `deactivateServer:` 之後延遲三秒才拆除控制器，使頻繁的 CapsLock 切換不至於拆掉一條馬上就要被重用的連線；
-- 四枚僅供診斷的開關，加一套穩定的日誌詞彙，使現場事故無需另出特製版即可二分定位。
+- 兩枚僅供診斷的開關，加一套穩定的日誌詞彙，使現場事故無需另出特製版即可二分定位。
 
 ### Swift 6 就緒
 考慮到 Swift 6 的嚴格並行模型而建置。所有 API 都被適當隔離，可以在並行環境中使用而不會產生資料競爭。
@@ -251,31 +251,29 @@ IMKSwift 的 Objective-C 層因此只吐一套很小、很穩定的詞彙：
 | `EventEntry:` | 按鍵事件被投遞到哪一枚控制器、其客體是否仍存活 |
 | `guard fail:` | 事件已抵達輸入法，但沒有可用的客體代理 |
 
-在此之上，四枚僅供診斷的開關（以類別方法安裝；唯音把它們接到「開發道場」面板）讓每一項干涉都能被單獨停用：
+在此之上，兩枚僅供診斷的開關（以類別方法安裝；唯音把它們接到「開發道場」面板）讓每一項干涉都能被單獨停用：
 
 | 開關 | 停用什麼 |
 |---|---|
-| `configureServerControllerPruningDisabled(_:)` | KVC 剔除 |
-| `configureEvictedClientInvalidationDisabled(_:)` | 對被剔除控制器的客體條目作失效處理（只關掉淘汰行為中較激進的那一半） |
-| `configureClientWrapperTerminationDisabled(_:)` | 對包裝物件呼叫 `+terminateForClient*`，但保留 dealloc 簿記 |
+| `configureServerControllerPruningDisabled(_:)` | KVC 剔除（預設停用） |
 | `configureControllerDelayedDeallocationDisabled(_:)` | 整個延遲拆除 |
 
 每一個 block 都是在「決策當下」求值、且從不快取，所以對執行中的行程改動對應的 `_IMKSwift_disable…` 偏好設定，下一次就會生效。
 
-十六種原始組合實際只坍縮成九種可分辨的行為，因為其中兩枚開關被另兩枚所支配。當使用者回報「跑過截圖工具之後，修飾鍵就切不動了」，你只要那幾個日誌詞彙與四枚開關的狀態；日誌會告訴你：事件從未送達、事件送給了已死的客體、還是事件送給了錯的客體——這是三種不同的病，有三種不同的修法，而沒有觀測點時你一種都分不出來。
+當使用者回報「跑過截圖工具之後，修飾鍵就切不動了」，你只要那幾個日誌詞彙與兩枚開關的狀態；日誌會告訴你：事件從未送達、事件送給了已死的客體、還是事件送給了錯的客體——這是三種不同的病，有三種不同的修法，而沒有觀測點時你一種都分不出來。
 
 ## 架構
 
 ### 結構
 
 - **IMKSwift** — 主要的 Swift 函式庫：協定定義、`@MainActor` 擴充、以及 Swift 端的會話管線
-- **IMKSwiftModernHeaders** — 現代化的 Objective-C 標頭，以及 MRC（`-fno-objc-arc`）的私有面層：`IMKSwift.m`（剔除、延遲釋放、客體連線終止之掛鉤）與 `IMKControllerLifetimeTracker.m`（位址存活與世代簿記）
+- **IMKSwiftModernHeaders** — 現代化的 Objective-C 標頭，以及 MRC（`-fno-objc-arc`）的私有面層：`IMKSwift.m`（裝飾器感知之剔除與延遲釋放掛鉤）與 `IMKControllerLifetimeTracker.m`（位址存活與世代簿記）
 - **消費端** — 你的 `IMKInputSessionController` 子類別，以及能在位址翻動中存活的會話池
 
 ### 三層、兩種語言
 
 - **宣告層。** `IMKInputSessionController` 是 `IMKInputController` 的具體子類別，存在目的只有一個：繞開 Swift 與 Objective-C 互通上的限制。原始 SDK 標頭曝露的 API 沒有 `@MainActor` 隔離，又無法在不產生 API 衝突的前提下重新宣告，因此一個改了名字的子類別是唯一可行的答案。它以 `#pragma clang attribute` 標上 `@MainActor`，並在 Swift 端以 `IMKInputSessionControllerProtocol` 鏡射其完整介面。
-- **修補層。** 缺陷住在 IMKServer 的私有狀態裡，所以修法只能是 Objective-C：以 KVC 取得 `_private._controllers`、帶世代簿記的剔除、dealloc 時機的掛鉤、以及對客體連線包裝類別呼叫 `+terminateForClient*`。這些程式碼跑在你的輸入法行程內，以 `-fno-objc-arc` 編譯，好讓控制器副本的 retain／release churn 不至於浮現為輸入延遲。
+- **修補層。** 缺陷住在 IMKServer 的私有狀態裡，所以修法只能是 Objective-C：對 `_private._controllers` 之裝飾器感知且帶世代簿記之剔除掛鉤（選擇性開啟、預設停用），以及 dealloc 時機的掛鉤。這些程式碼跑在你的輸入法行程內，以 `-fno-objc-arc` 編譯，好讓控制器副本的 retain／release churn 不至於浮現為輸入延遲。
 - **政策層。** 哪一枚控制器拿到哪一份會話、會話何時改綁客體、何時退場，都是你的輸入法自己決定的事。IMKSwift 只提供位址、存活查詢與掛鉤點；它刻意不持有你的會話模型。
 
 ## API 文件
@@ -324,9 +322,9 @@ IMKSwift 的 Objective-C 層因此只吐一套很小、很穩定的詞彙：
 | **可空性** | 隱含 | 明確標註 |
 | **Swift 支援** | 基本橋接 | 完整的 Swift 6 整合 |
 | **Swift 6 的基底類別** | `IMKInputController`（不可用） | `IMKInputSessionController`（可用） |
-| **控制器生命週期** | 每切一次 CapsLock 就漏掉一枚孤兒控制器；`sessionFinished:` 永遠不來 | 位址索引追蹤、KVC 剔除、延遲拆除、客體連線終止 |
+| **控制器生命週期** | 每切一次 CapsLock 就漏掉一枚孤兒控制器；`sessionFinished:` 永遠不來 | 位址索引追蹤、選擇性裝飾器感知剔除、延遲拆除 |
 | **客體綁定** | 隱含，且在代理翻動後失效 | 逐事件重建 |
-| **可觀測性** | 沉默 | 穩定的日誌詞彙，加四枚僅供診斷的開關 |
+| **可觀測性** | 沉默 | 穩定的日誌詞彙，加兩枚僅供診斷的開關 |
 
 ## 相關專案
 

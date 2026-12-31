@@ -16,7 +16,7 @@ Instead of struggling with unsafe casts, bare `id` types, and implicit global st
 - **Concrete, nullable-annotated types** instead of bare `id` pointers
 - **Full Swift 6 concurrency support**
 - **Complete InputMethodKit surface** with refinements for safe usage
-- **A repaired controller lifetime** built with `-fno-objc-arc`: address-keyed liveness tracking, orphan pruning, deferred teardown, client-wrapper termination, and four diagnostics-only kill switches
+- **A repaired controller lifetime** built with `-fno-objc-arc`: address-keyed liveness tracking, a decorator-aware diagnostic pruning switch (disabled by default), deferred teardown, and two diagnostics-only switches
 
 ## Why IMKInputSessionController?
 
@@ -48,9 +48,9 @@ IMKSwift re-exports and enhances the following InputMethodKit components:
 The package also ships an Objective-C layer (`IMKSwiftModernHeaders`, compiled with `-fno-objc-arc`) that addresses what no header rewrite can:
 
 - every live controller is tracked by raw address in `IMKControllerLifetimeTracker`;
-- orphaned controllers are pruned out of IMKServer's private `_controllers` dictionary, and the client wrappers they hold are terminated;
+- orphaned controllers can be pruned out of IMKServer's private `_controllers` dictionary via an opt-in diagnostic switch (disabled by default because IMK mutates the same registry from its XPC invalidation queue), while client-wrapper teardown is left to IMK itself;
 - controller teardown is deferred by three seconds after `deactivateServer:`, so rapid CapsLock toggling does not destroy a connection that is about to be reused;
-- four diagnostics-only switches and a stable log grammar make field incidents bisectable without shipping a custom build.
+- two diagnostics-only switches and a stable log grammar make field incidents bisectable without shipping a custom build.
 
 ### Swift 6 Ready
 Built with Swift 6's strict concurrency model in mind. All APIs are properly isolated and can be used in concurrent contexts without data races.
@@ -251,31 +251,29 @@ IMKSwift's Objective-C layer therefore emits a small, stable vocabulary:
 | `EventEntry:` | which controller a key event was delivered to, and whether its client was still alive |
 | `guard fail:` | the event reached the IME, but no usable client proxy existed |
 
-On top of that, four diagnostics-only switches — installed through class methods, and wired by vChewing to its DevZone pane — let each intervention be disabled in isolation:
+On top of that, two diagnostics-only switches — installed through class methods, and wired by vChewing to its DevZone pane — let each intervention be disabled in isolation:
 
 | Switch | Disables |
 |---|---|
-| `configureServerControllerPruningDisabled(_:)` | the KVC prune |
-| `configureEvictedClientInvalidationDisabled(_:)` | invalidating the evicted controller's client entry (only the aggressive half of the eviction) |
-| `configureClientWrapperTerminationDisabled(_:)` | `+terminateForClient*` on the wrapper, keeping the dealloc bookkeeping |
+| `configureServerControllerPruningDisabled(_:)` | the KVC prune (disabled by default) |
 | `configureControllerDelayedDeallocationDisabled(_:)` | the whole deferred teardown |
 
 Each block is evaluated at the decision point and never cached, so flipping the corresponding `_IMKSwift_disable…` preference of a running process takes effect on the next occasion.
 
-The sixteen raw combinations collapse to nine distinguishable behaviours, because two of the switches are dominated by others. When a user reports "the modifier key stopped switching after a screenshot tool ran", you ask for those log tokens plus the four switch states; the log then tells you whether the event was never delivered, was delivered to a dead client, or was delivered to the wrong client — three different bugs with three different fixes, and no way to tell them apart without instrumentation.
+When a user reports "the modifier key stopped switching after a screenshot tool ran", you ask for those log tokens plus the two switch states; the log then tells you whether the event was never delivered, was delivered to a dead client, or was delivered to the wrong client — three different bugs with three different fixes, and no way to tell them apart without instrumentation.
 
 ## Architecture
 
 ### Structure
 
 - **IMKSwift** — Main Swift library: protocol definitions, `@MainActor` extensions, and the Swift-side session plumbing
-- **IMKSwiftModernHeaders** — Modernized Objective-C headers, plus the MRC (`-fno-objc-arc`) private-surface layer: `IMKSwift.m` (hooks for pruning, delayed deallocation, and client-wrapper termination) and `IMKControllerLifetimeTracker.m` (address liveness and generation bookkeeping)
+- **IMKSwiftModernHeaders** — Modernized Objective-C headers, plus the MRC (`-fno-objc-arc`) private-surface layer: `IMKSwift.m` (hooks for decorator-aware pruning and delayed deallocation) and `IMKControllerLifetimeTracker.m` (address liveness and generation bookkeeping)
 - **Consumer side** — your `IMKInputSessionController` subclass, plus the session pool that survives address churn
 
 ### Three Layers, Two Languages
 
 - **Declarations.** `IMKInputSessionController` is a concrete subclass of `IMKInputController` that exists solely to work around Swift/Objective-C interoperability limitations. The original SDK headers expose APIs without `@MainActor` isolation and cannot be redeclared without collisions, so a differently-named subclass is the only workable answer. It is `@MainActor`-annotated through `#pragma clang attribute`, and mirrors its full surface in the Swift-native `IMKInputSessionControllerProtocol`.
-- **Repairs.** Because the defects live in IMKServer's private state, the fixes have to be Objective-C: KVC access to `_private._controllers`, generation-bookkept pruning, a dealloc-time hook, and `+terminateForClient*` calls on the client wrapper classes. This code runs inside your IME process, compiled with `-fno-objc-arc` so that the retain/release churn of controller copies does not surface as input latency.
+- **Repairs.** Because the defects live in IMKServer's private state, the fixes have to be Objective-C: a decorator-aware, generation-bookkept pruning hook over `_private._controllers` (opt-in, disabled by default) and a dealloc-time hook. This code runs inside your IME process, compiled with `-fno-objc-arc` so that the retain/release churn of controller copies does not surface as input latency.
 - **Policy.** Which session each controller receives, when a session is rebound to a client, and when a session is retired are decisions your input method makes. IMKSwift supplies the addresses, the liveness checks, and the hook points; it deliberately does not own your session model.
 
 ## API Documentation
@@ -324,9 +322,9 @@ A main-actor-isolated protocol that encompasses:
 | **Nullability** | Implicit | Explicit annotations |
 | **Swift Support** | Basic bridging | Full Swift 6 integration |
 | **Base Class for Swift 6** | `IMKInputController` (broken) | `IMKInputSessionController` (working) |
-| **Controller Lifetime** | Leaks an orphaned controller per CapsLock toggle; `sessionFinished:` never arrives | Address-keyed tracking, KVC pruning, deferred teardown, wrapper termination |
+| **Controller Lifetime** | Leaks an orphaned controller per CapsLock toggle; `sessionFinished:` never arrives | Address-keyed tracking, opt-in decorator-aware pruning, deferred teardown |
 | **Client Binding** | Implicit, and stale after proxy churn | Re-established on every event |
-| **Observability** | Silent | Stable log vocabulary plus four diagnostics-only switches |
+| **Observability** | Silent | Stable log vocabulary plus two diagnostics-only switches |
 
 ## Related Projects
 
