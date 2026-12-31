@@ -4,24 +4,27 @@ Swift 6 以降向けにモダナイズされた **InputMethodKit** オーバー�
 
 ## 概要
 
-IMKSwift は [vChewing プロジェクト](https://github.com/vChewing) の一部であり、Apple の InputMethodKit フレームワークに対する Swift ネイティブな代替実装を提供します。Objective-C の相互運用性と Swift 6 の厳密な並行処理モデルを組み合わせ、モダンな Swift コードでより扱いやすい `@MainActor` 分離 API を提供します。
+IMKSwift は [vChewing プロジェクト](https://github.com/vChewing) の一部であり、Apple の InputMethodKit フレームワークに対する Swift ネイティブのラッパーを提供します。本パッケージは二つのことを同時に行います。
 
-InputMethodKit は macOS 10.5 Leopard 時代に登場し、ARC、Sandbox、Swift の登場よりも前に生まれました。つまり、これは2世代の技術パラダイムシフトをまたいだレガシーフレームワークです。IMKSwift はこの溝を埋め、現代の Swift 開発者が古い Objective-C パターンと格闘することなく、入力メソッドを構築できるようにします。
+第一に、IMK の Objective-C インターフェースを Swift 6 の言葉で宣言し直します。`id` の代わりに具体的な型、明示的な Null 許容性、そしてすべての入口に `@MainActor` 隔離を付けます。第二に、IMKServer が 10.5 以来抱え続けてきたコントローラのライフタイム欠陥を修復します。これはヘッダを何度書き換えても届かない欠陥です——欠陥は IMKServer の私有状態の中にあり、宣言の中にはないからです。
 
-安全でない型キャスト、生の `id` 型、そして暗黙的なグローバル状態の処理に苦労する代わりに、IMKSwift は以下を提供します：
+InputMethodKit の歴史は macOS 10.5 Leopard にまで遡ります——ARC、Sandbox、そして Swift の登場より前です。二世代の技術的転換をまたぐ遺産的フレームワークであり、IMKSwift はその溝を埋め、現代の Swift 開発者が古い Objective-C の流儀と格闘せずに入力メソッドを構築できるようにします。
 
-- **すべての API に対する明示的な `@MainActor` 分離**
-- **生の `id` ポインタの代わりとなる、具体的で Null 許容性が明示された型**
-- **完全な Swift 6 並行処理サポート**
-- **完全な InputMethodKit サーフェス** と安全な使用法の改善
+安全でない型変換、裸の `id` 型、暗黙のグローバル状態と格闘する代わりに、IMKSwift は以下を提供します：
+
+- すべての API における**明示的な `@MainActor` 隔離**
+- 裸の `id` ポインタではなく、**具体的で Null 許容性を注記した型**
+- **完全な Swift 6 並行性サポート**
+- **InputMethodKit の完全なサーフェス**と、安全な利用のための改良
+- `-fno-objc-arc` でコンパイルされた**修復済みのコントローラ・ライフタイム**：アドレス索引による生存追跡、孤児コントローラの剪定、遅延解体、クライアント接続の終了、そして診断専用の 4 つの kill switch
 
 ## なぜ IMKInputSessionController を使うのか？
 
 Apple の `IMKInputController` は MainActor（メインアクター）上で実行されるように設計されていますが、その Objective-C ヘッダーには適切な `@MainActor` 注釈がありません。Swift にインポートすると、根本的な問題が発生します：元の SDK ヘッダーは分離されていない API を公開し、Swift 6 の厳格モードで**解決不可能な並行性チェックエラー**を引き起こします。
 
-**Swift 6 では `IMKInputController` を直接使用することはできません。** ヘッダーを直接オーバーライドしようとしても、Swift は元の Xcode SDK ヘッダーを引き続き読み込み、API 衝突が発生します。`IMKInputSessionController` は、クリーンで `@MainActor` 分離された API サーフェスを提供します。
+**Swift 6 では `IMKInputController` を直接使用することはできません。** ヘッダーを直接オーバーライドしようとしても、Swift は元の Xcode SDK ヘッダーを引き続き読み込み、API 衝突が発生します。唯一の解決策は、**異なる名前のサブクラス** — `IMKInputSessionController` — を使用することです。これはすべての機能を継承しながら、正しく `@MainActor` が注釈された API を提供します。
 
-> ⚠️ **`IMKInputSessionController` をサブクラス化しないでください。** v26.07.24 以降、IMKSwift は**注入（Injection）ベースのアーキテクチャ**を採用しています。サブクラス化すると、controller のライフサイクル（`alloc` / `dealloc` / `retain` / `release`）が Swift ARC に公開され、CapsLock 切り替え時の遅延を引き起こす MainActor の競合を再導入します。代わりに、すべての IMK コールバックは `applicationDidFinishLaunching` で class-level static blocks を介して注入されます。Controller のライフサイクルは完全に ObjC MRC（`-fno-objc-arc`）内に留まり、Swift は raw `uintptr_t` アドレスを通じてのみ controller と対話します——決して ARC 管理の参照を経由しません。
+> ⚠️ **重要：** Swift 6 で直接 `IMKInputController` をサブクラス化すると、コンパイルエラーに直面します。これらのエラーは、オブジェクトを `@MainActor` に無理やり押し込む醜いポインタ操作によってのみ「修正」できます。そんなことはしないでください。代わりに `IMKInputSessionController` を使用してください。
 
 ## 機能
 
@@ -40,16 +43,25 @@ IMKSwift は以下の InputMethodKit コンポーネントを再エクスポー�
 - **IMKTextInput** — テキスト編集クライアントプロトコル
 - **サポートプロトコル** — IMKStateSetting、IMKMouseHandling、IMKServerInput
 
+### コントローラ・ライフタイムの修復
+
+本パッケージには Objective-C 層（`IMKSwiftModernHeaders`、`-fno-objc-arc` でコンパイル）も同梱されます。ヘッダの書き換えでは決して届かない領域を扱うためです：
+
+- 生存中のコントローラはすべて、生のアドレスで `IMKControllerLifetimeTracker` に登録されます；
+- 孤児となったコントローラは IMKServer の私有 `_controllers` 辞書から剪定され、それが保持するクライアント接続ラッパーも終了させられます；
+- `deactivateServer:` の後、コントローラの解体は 3 秒遅延されます。頻繁な CapsLock 切り替えで、まさに再利用されようとしている接続を壊さないためです；
+- 診断専用の 4 つのスイッチと安定したログ語彙により、現場の事故を特製ビルドなしで二分探索できます。
+
 ### Swift 6 対応
 Swift 6 の厳密な並行処理モデルを念頭に置いて設計されています。すべての API は適切に分離されており、並行コンテキスト環境においてデータ競合なしに使用できます。
 
 ## 要件
 
 - **Swift** 6.2 以降
-- **Xcode** 16.0 以降
-- **macOS**:
-    - macOS 10.13 High Sierra とそれ以降（ご使用の Swift のバージョン次第）。
-    - コード自身は macOS 10.09 Mavericks で実行可であるが、それに応ずる macOS SDK と libARCLite が必要である。
+- **Xcode** 16.0 以降（現行の私有面ヘッダは 26.x で検証しています）
+- **macOS**：
+    - macOS 10.13 High Sierra 以降（Swift Concurrency のランタイム下限であり、実際の下限は Swift のバージョンに依存します）。
+    - コード自体は、対応する macOS SDK と libARCLite を用いれば macOS 10.09 Mavericks 上でも動作します。
 
 ## インストール
 
@@ -58,7 +70,7 @@ Swift 6 の厳密な並行処理モデルを念頭に置いて設計されてい
 `Package.swift` に IMKSwift を追加します：
 
 ```swift
-.package(url: "https://github.com/vChewing/IMKSwift.git", from: "26.07.24"),
+.package(url: "https://github.com/vChewing/IMKSwift.git", from: "26.03.07"),
 ```
 
 その後、ターゲットの依存関係として追加します：
@@ -72,121 +84,31 @@ Swift 6 の厳密な並行処理モデルを念頭に置いて設計されてい
 )
 ```
 
-## 使い方
+## 使用方法
 
-### デプロイアーキテクチャの概要
-
-IMKSwift v26.07.24 以降は**注入（Injection）ベースのアーキテクチャ**を採用しており、`IMKInputSessionController` をサブクラス化する必要はありません。すべての IMK コールバックは class-level static blocks を介して注入されます——起動時に一度だけ設定され、すべての controller インスタンスで共有されます。
-
-**Info.plist 設定:** controller class を `IMKInputSessionController` として直接宣言します（カスタムサブクラス不要）。以下のキーはすべて `IMKInputSessionController` を指す必要があります——controller のライフサイクルが Swift ARC に一切触れないようにするためです：
-
-```xml
-<key>InputMethodConnectionName</key>
-<string>$(PRODUCT_BUNDLE_IDENTIFIER)_Connection</string>
-<key>InputMethodServerControllerClass</key>
-<string>IMKInputSessionController</string>
-<key>InputMethodServerDataSourceClass</key>
-<string>IMKInputSessionController</string>
-<key>InputMethodServerDelegateClass</key>
-<string>IMKInputSessionController</string>
-<key>InputMethodSessionController</key>
-<string>IMKInputSessionController</string>
-```
-
-**ビルド設定:** `IMKSwiftModernHeaders` ターゲットに `-fno-objc-arc` を指定します：
-
-```swift
-// Package.swift
-.target(
-  name: "IMKSwiftModernHeaders",
-  cSettings: [.unsafeFlags(["-fno-objc-arc"])]
-),
-```
-
-**起動時注入:** すべての IMK コールバックは `applicationDidFinishLaunching` で一度だけ注入されます。各 block は raw `uintptr_t` アドレスを受け取ります（ObjC オブジェクト参照ではなく）—— retain/release は実行されず、ARC のオーバーヘッドを完全に回避します。Swift 側は raw アドレスを介して controller に対応する session を検索し、ビジネスロジックにルーティングします。
-
-### 利用可能な Configure Blocks
-
-| Block | 目的 | シグネチャ |
-|-------|------|-----------|
-| `configureActivatingServer` | Controller 有効化 | `(ctlAddr) -> Void` |
-| `configureDeactivatingServer` | Controller 無効化 | `(ctlAddr) -> Void` |
-| `configureDealloc` | Controller 解放直前 | `(selfAddr) -> Void` |
-| `configureShowingPreferences` | 環境設定を表示 | `(ctlAddr) -> Void` |
-| `configureHidingPallettes` | UI パネルを非表示 | `(selfAddr) -> Void` |
-| `configureInputControllerWillClose` | Controller 終了直前 | `(selfAddr) -> Void` |
-| `configureProvidingSelectionRange` | 選択範囲を提供 | `(selfAddr) -> NSRange` |
-| `configureProvidingIMEMenu` | IME メニュー構築 | `(selfAddr) -> NSMenu?` |
-| `configureProvidingComposedString` | 未確定文字列を提供 | `(ctlAddr) -> Any?` |
-| `configureAutoCommittingComposition` | 自動確定 | `(ctlAddr) -> Void` |
-| `configureProvidingRecognizedEvents` | 認識済みイベントマスク | `(ctlAddr) -> NSUInteger` |
-| `configureHandlingGivenNullableEvent` | NSEvent 処理 | `(nsEventPtr, ctlAddr) -> Bool` |
-| `configureSettingObjCValue` | `setValue:` 処理 | `(valuePtr, intTag, ctlAddr) -> Void` |
-
-> **注意:** すべてのアドレスは `uintptr_t` です。`UnsafeRawPointer(bitPattern:)` + `Unmanaged<...>.fromOpaque(...).takeUnretainedValue()` を使用して Swift 側でオブジェクトを復元します。`takeUnretainedValue()` の前に毎回 `IMKControllerLifetimeTracker` で controller の生存を確認してください。
-
-### 基本的な注入例
+### 基本的な入力メソッドコントローラセットアップ
 
 ```swift
 import IMKSwift
 
-// ── applicationDidFinishLaunching で一度だけ注入 ──
-
-IMKInputSessionController.configureActivatingServer { ctlAddr in
-  guard let session = InputSession.session(for: ctlAddr) else { return }
-  session.activate()
-}
-
-IMKInputSessionController.configureDeactivatingServer { ctlAddr in
-  guard let session = InputSession.session(for: ctlAddr) else { return }
-  session.deactivate()
-}
-
-IMKInputSessionController.configureDealloc { selfAddr in
-  InputSession.cleanupController(addr: ctlAddr)
-}
-
-IMKInputSessionController.configureHandlingGivenNullableEvent { nsEventPtr, ctlAddr in
-  guard let session = InputSession.session(for: ctlAddr) else { return false }
-  let event = Unmanaged<NSEvent>.fromOpaque(
-    UnsafeRawPointer(bitPattern: nsEventPtr)!
-  ).takeUnretainedValue()
-  return session.handle(event: event)
-}
-
-IMKInputSessionController.configureShowingPreferences { ctlAddr in
-  InputSession.showPreferences()
-}
-
-IMKInputSessionController.configureProvidingIMEMenu { selfAddr in
-  return InputSession.buildMenu(for: ctlAddr)
-}
-
-IMKInputSessionController.configureProvidingComposedString { ctlAddr in
-  guard let session = InputSession.session(for: ctlAddr) else { return nil }
-  return session.currentComposedString
-}
-
-// ── ビジネスロジック（純粋な Swift、IMK 型を継承しない）──
-
-@MainActor
-public final class InputSession {
-  /// パリティベースのダブルバッファ Session プール
-  fileprivate static let sessionEven = InputSession(preallocated: ())
-  fileprivate static let sessionOdd  = InputSession(preallocated: ())
-
-  /// raw controller アドレスの generation parity で session を解決
-  static func session(for ctlAddr: UInt) -> InputSession? {
-    let parity = IMKControllerLifetimeTracker.shared().generation(for: ctlAddr) % 2
-    return parity == 0 ? sessionEven : sessionOdd
-  }
-
-  static func cleanupController(addr: UInt) {
-    // 3秒の遅延解放 + XPC クリーンアップ（ベストプラクティス #3 参照）
-  }
-
-  func handle(event: NSEvent) -> Bool {
+@objc(MyInputMethodController)
+public final class MyInputMethodController: IMKInputSessionController {
+  override public func handle(_ event: NSEvent?, client sender: any IMKTextInput) -> Bool {
+    // 完全な型安全性を備えたイベント処理
+    guard let event else { return false }
+    
+    // 入力を処理...
     return true
+  }
+  
+  override func inputText(_ string: String, client sender: any IMKTextInput) -> Bool {
+    // テキスト入力処理
+    return true
+  }
+  
+  override func candidates(_ sender: any IMKTextInput) -> [Any]? {
+    // 候補提案を返す
+    return nil
   }
 }
 ```
@@ -216,25 +138,6 @@ let replaceRange = replacementRange()
 // コンポジションを確定
 commitComposition(sender)
 ```
-
-### IMKTextInput Client Proxy (`IMKClientProxyProtocol`)
-
-IMKSwift provides `IMKClientProxyProtocol`, an `@objc` Swift protocol whose primary purpose is to **prevent Swift ARC from ever retaining the IMKTextInput client object**. All proxy methods pass through to the client via raw ObjC message dispatch — no Swift ARC operations touch the client. Methods that return objects use a `retain`-inside-`@autoreleasepool` / `autorelease`-outside pattern; void methods are wrapped in `@autoreleasepool`.
-
-### デプロイチェックリスト
-
-リリース前に以下の全項目が対処されていることを確認してください：
-
-- [ ] **Info.plist:** `InputMethodServerControllerClass` = `IMKInputSessionController`（カスタムサブクラスではない）。
-- [ ] **Package.swift:** `IMKSwiftModernHeaders` ターゲットに `cSettings: [.unsafeFlags(["-fno-objc-arc"])]` が設定されている。
-- [ ] **注入タイミング:** すべての `configure*` blocks は `applicationDidFinishLaunching` 内で、最初の `IMKServer.init(name:bundleIdentifier:)` より**前に**設定する。
-- [ ] **KVC prune パス:** 単調増加する controller generation カウンターを維持。追跡 controller が 2 を超えたら、`[server valueForKeyPath:@"_private._controllers"] removeObjectForKey:oldKey]` で最古の非アクティブ controller を削除。
-- [ ] **Session ルーティング:** `generation % 2` のパリティでセッションにルーティングする（client アドレスではなく）。正確に 2 つの事前割り当て static singleton を使用。
-- [ ] **遅延解放:** `deactivateServer:` 後に 3 秒のタイマーをスケジュール。発火時：保持している blocks を解放、client wrapper の `+terminateForClient*` private class method を呼び出し、controller↔session マッピングをクリア。時間内に再有効化された場合はタイマーをキャンセル。
-- [ ] **XPC クリーンアップ:** dealloc 時に `+terminateForClientXPCConn:` / `+terminateForClientDOProxy:` を呼び出す。`respondsToSelector:` で `_IPMDServerClientWrapperModern` → `_IPMDServerClientWrapperLegacy` → `IPMDServerClientWrapper` の順に試行する。（macOS 27 は wrapper クラスを分割。macOS ≤ 10.15 はサフィックスなしの名前を使用。）
-- [ ] **Dangling pointer 保護:** raw controller アドレスで `takeUnretainedValue()` を呼ぶ前に、毎回 `IMKControllerLifetimeTracker.shared().isTracked(addr:)` で生存を確認。
-- [ ] **IME メニュー注入:** `class_addMethod` + `imp_implementationWithBlock` を使用して、実行時に `IMKInputSessionController` にメニューアクションを登録。`@objc` Selector の公開は不要。
-- [ ] **メモリメトリクス:** `task_vm_info.internal` で anonymous private memory を読み取る（`phys_footprint` は Apple Silicon で GPU/neural engine 共有メモリを含むため使用しない）。読み取り前に `purgeMallocZones()` でアロケータキャッシュをフラッシュ。
 
 ## ベストプラクティス
 
@@ -279,21 +182,36 @@ $(PRODUCT_BUNDLE_IDENTIFIER)_Connection
 </plist>
 ```
 
-### 3. MRC とパリティベースのダブルバッファ Session プールを使用する
+### 3. コントローラでオブジェクトを強参照しない——そしてクライアント束縛はイベントごとに張り直す
 
-**`IMKSwiftModernHeaders` ターゲットを `-fno-objc-arc` でコンパイルしてください。** MainActor 上での ARC の retain/release の高頻度なやり取りは、CapsLock 切り替え時に体感できる遅延を引き起こします。ARC を無効にすると遅延は完全に解消されますが、クリーンアップを手動で処理する必要があります。
+二つの鉄則は、いずれも失敗から学んだものです。
 
-macOS 10.9〜27 にわたる IMKServer のリバースエンジニアリングにより、根本的な欠陥が明らかになりました：`_private._controllers` は client proxy アドレスをキーとしていますが、CapsLock の切り替えごとに**新しい** proxy（異なるアドレス）が作成されます。古い controller は永久的に孤立し——`sessionFinished:` は決して発火しません。IMK は現在の proxy にしかディスパッチしないためです。CapsLock の切り替えごとに IMKInputController とその NSXPCConnection がリークします。
+**第一に、`IMKInputSessionController` のサブクラスは業務ロジックのオブジェクトを強参照してはいけません。** CapsLock の切り替えやクライアントの切り替えのたびに、新しいコントローラ複製が作られ得ます。切り替えのたびに大きなオブジェクトグラフを解体する ARC churn は、そのまま入力の遅延として現れます。
 
-**推奨アーキテクチャ（vChewing「Phase 115」）：**
+**第二に、アクティベート時に記録したクライアントのアドレスを不変の事実と見なしてはいけません。** IMKServer は私有のコントローラ表をクライアント・プロキシのアドレスで索引しており、クライアントの脈絡が変われば新しいプロキシが渡されます。「自分のクライアントは 0x…9d0 だ」と覚えているセッションは、すでに退役したコントローラへ送り続けます。症状は静かです。モード切り替えの表示は出るのに、キー入力が届かなくなります。
 
-- **KVC ベースの孤立 controller プルーニング：** init 時に単調増加する generation number を割り当てます。`_controllers` が 2 エントリを超えたら、KVC（`[server valueForKeyPath:@"_private._controllers"] removeObjectForKey:oldKey]`）で最古の非アクティブ controller を削除します。
+セッションはコントローラ自身のアドレスをキーとする小さなプールから払い出し、イベントのたびにクライアントを結び直してください：
 
-- **パリティベースのダブルバッファ Session プール：** `generation % 2` で controller を 2 つの static `InputSession` singleton（偶数→session A、奇数→session B）にルーティングします。LRU キャッシュ、動的割り当て、エビクションロジックを完全に排除します。
+```swift
+@MainActor
+final class SessionPool {
+  static let shared = SessionPool(capacity: 4)
+  private var slots: [UInt: InputSession] = [:]
 
-- **遅延解放と XPC クリーンアップ：** `deactivateServer:` 後に 3 秒のタイマーをスケジュールします。発火時：blocks を解放、client wrapper の private `+terminateForClient*` を呼び出し（macOS 15 Sequoia 以降互換のため `_IPMDServerClientWrapperModern` → `_IPMDServerClientWrapperLegacy` → `IPMDServerClientWrapper` の順に試行）、マッピングをクリアします。再有効化された場合はキャンセルします。
+  func session(for ctlAddr: UInt) -> InputSession { /* ... */ }
+  func reap(using tracker: IMKControllerLifetimeTracker) { /* コントローラが死んだスロットを回収 */ }
+}
 
-- **IME メニュー注入：** `class_addMethod` + `imp_implementationWithBlock` を使用して、`@objc` Selector の公開なしに IME メニューを動的に構築します。controller の生存数と anonymous private memory（`task_vm_info.internal`）をライブメトリクスとして注入し、読み取り前に malloc zones をパージします。
+// イベントコールバック内、ディスパッチの前に：
+session.adoptClientAddr(ctlAddr)  // 権威はイベントの送り手であり、アクティベート時の記録ではない
+```
+
+頭に入れておくべき二つの系：
+
+- **`-dealloc` を待ってはいけません。** IMKServer はコントローラを孤児にしますが、決して解放しません。`sessionFinished:` はクライアント・プロキシごとに配送されるため、孤児には決して届きません。セッションの回収は、ライフタイムトラッカーに「そのコントローラのアドレスがまだ生きているか」を問い合わせて行います。
+- **バンドルが差し替えられる前に、入力メソッドのプロセスを殺してはいけません。** IMK は登録済みバンドルから必要に応じて入力メソッドを再起動します。インストールの途中で終了させても、古いコードが新しい PID で戻ってくるだけです。差し替えの後に PID を捕捉し、終了を要求し、必要なら `SIGKILL` まで引き上げて、最後に検証してください（§7 参照）。
+
+「退役した複製」の危険について一言。二つのコントローラが同じセッションスロットを共有していた場合、先に退役したほうの時点でそのスロットのクライアント束縛は消され、もう一方はそのまま送り続けます。これは「世代の奇偶で対にしたダブルバッファ」がまさに起こす不具合であり、本設計がアドレスをキーとし、束縛をイベントごとに張り直す理由です。
 
 ### 4. Swift Package ライブラリとしてコードを構造化する
 
@@ -318,33 +236,47 @@ macOS の入力メソッドはブレークポイントを使用してデバッ�
 - **`activateServer()` でメモリ使用量を監視**し、1024 MB を超えた場合は自己終了します（`NSNotification` でユーザーに通知）
 - **NSWindow の数を最小限に** — macOS 26 以降、NSWindow のメモリはシステムによって再利用されません。可能な限り、パネル（ツールチップ、候補ウィンドウなど）を単一の `NSPanel` に統合します
 
+### 7. IMKServer の私有面を、観測点のあるブラックボックスとして扱う
+
+IMKServer を直すことはできませんし、ブレークポイントでデバッグすることもできません。できるのは、その振る舞いを観測可能にし、自分自身の干渉を一つずつ切れるようにすることです。
+
+IMKSwift の Objective-C 層は、そのために小さく安定した語彙だけを出力します：
+
+| 語彙 | 意味 |
+|---|---|
+| `ControllerInit:` | コントローラ複製が生成された（アドレスと世代を含む） |
+| `Prune:` | 私有の `_controllers` 表が検査された、または孤児が排除された |
+| `ActivateServer:` / `DeactivateServer:` | クライアントの有効化と退役 |
+| `DelayedDealloc:` | 遅延解体が予約・省略・実行された |
+| `EventEntry:` | キーイベントがどのコントローラに届いたか、そのクライアントが生存していたか |
+| `guard fail:` | イベントは入力メソッドに届いたが、使用可能なクライアントプロキシが無かった |
+
+さらに、診断専用の 4 つのスイッチ（クラスメソッドで設定し、vChewing では「開発道場」パネルに接続しています）により、各干渉を個別に無効化できます：
+
+| スイッチ | 無効化されるもの |
+|---|---|
+| `configureServerControllerPruningDisabled(_:)` | KVC による剪定 |
+| `configureEvictedClientInvalidationDisabled(_:)` | 排除されたコントローラのクライアント接続の無効化（排除のうち攻撃的な半分だけ） |
+| `configureClientWrapperTerminationDisabled(_:)` | ラッパーへの `+terminateForClient*`（dealloc の簿記は残す） |
+| `configureControllerDelayedDeallocationDisabled(_:)` | 遅延解体そのもの |
+
+各ブロックは判断の時点で評価され、キャッシュされることはありません。実行中のプロセスで対応する `_IMKSwift_disable…` 設定を変えれば、次回から効きます。
+
+生の 16 通りの組み合わせは、実際には 9 通りの区別可能な挙動に潰れます。二つのスイッチが他の二つに支配されるからです。「スクリーンショットツールを走らせた後、修飾キーで切り替わらなくなった」という報告を受けたら、上記のログ語彙と 4 つのスイッチの状態を聞くだけで十分です。ログは、イベントが届いていないのか、死んだクライアントに届いたのか、誤ったクライアントに届いたのかを教えてくれます——三つの異なる病気に三つの異なる処方があり、観測点が無ければ一つも見分けられません。
+
 ## アーキテクチャ
 
 ### 構造
 
-- **IMKSwift** — プロトコル定義と拡張機能を含むメイン Swift ライブラリ
-- **IMKSwiftModernHeaders** — `@MainActor` 注釈と型の改善を備えたモダンな Objective-C ヘッダー
+- **IMKSwift** — メインの Swift ライブラリ：プロトコル定義、`@MainActor` 拡張、そして Swift 側のセッション配管
+- **IMKSwiftModernHeaders** — 現代化された Objective-C ヘッダ、および MRC（`-fno-objc-arc`）の私有面層：`IMKSwift.m`（剪定・遅延解放・クライアント接続終了のフック）と `IMKControllerLifetimeTracker.m`（アドレス生存と世代の簿記）
+- **利用側** — あなたの `IMKInputSessionController` サブクラス、およびアドレスの変動を生き延びるセッション・プール
 
-### IMKInputSessionController の解決策
+### 三つの層、二つの言語
 
-`IMKInputSessionController` は `IMKInputController` の具体的なサブクラスであり、Swift/Objective-C の相互運用性の制限を回避するために存在します。
-
-**問題点：**
-- `IMKInputController` の元の SDK ヘッダーは、`@MainActor` 分離なしで API を公開しています
-- Swift はこれらを非分離としてインポートし、厳格な並行エラーを引き起こします
-- 既存のクラスに対してヘッダーをオーバーライドすると、API 衝突が発生します
-
-**解決策：**
-- 同じ API サーフェスを持つ新しいサブクラス（`IMKInputSessionController`）を作成する
-- Objective-C の `#pragma clang attribute` を介して `@MainActor` 分離を適用する
-- Swift は、適切に分離されたメソッドを持つ新しいクラスとして認識します
-
-**得られるもの：**
-- すべてのメソッドに `@MainActor` 分離がある
-- 明示的な Null 許容性注釈（`Nonnull` / `Nullable`）
-- 生の `id` の代わりに具体的な Objective-C 型を使用
-
-companion Swift モジュールでは、`IMKInputSessionController` は `IMKInputSessionControllerProtocol` に準拠するように拡張されています。これは、その完全な API サーフェスをミラーリングする Swift ネイティブの `@MainActor` プロトコルです。
+- **宣言層。** `IMKInputSessionController` は `IMKInputController` の具象サブクラスであり、その存在理由は Swift と Objective-C の相互運用上の制約を回避することだけです。元の SDK ヘッダは `@MainActor` 隔離なしで API を公開しており、API 衝突なしに再宣言することはできません。したがって、名前を変えたサブクラスが唯一の現実解です。`#pragma clang attribute` によって `@MainActor` を付与し、Swift 側では `IMKInputSessionControllerProtocol` でその全サーフェスを鏡映します。
+- **修復層。** 欠陥は IMKServer の私有状態にあるため、修正は Objective-C でしか書けません。`_private._controllers` への KVC アクセス、世代簿記付きの剪定、dealloc 時のフック、クライアント接続ラッパー・クラスへの `+terminateForClient*` 呼び出しです。このコードはあなたの入力メソッドのプロセス内で、`-fno-objc-arc` でコンパイルされます。コントローラ複製の retain／release churn が入力遅延として現れないようにするためです。
+- **方針層。** どのコントローラがどのセッションを受け取るか、セッションがいつクライアントへ結び直されるか、いつ退役するかは、あなたの入力メソッドが決めることです。IMKSwift はアドレス、生存確認、フック点を提供しますが、あなたのセッション・モデルは意図的に持ちません。
 
 ## API ドキュメント
 
@@ -385,13 +317,16 @@ companion Swift モジュールでは、`IMKInputSessionController` は `IMKInpu
 
 ## 元の InputMethodKit との違い
 
-| 機能 | InputMethodKit | IMKSwift |
-|------|----------------|----------|
-| **並行処理** | 分離なし | 完全な `@MainActor` 分離 |
-| **型安全性** | 裸の `id` 型 | 具体的な命名型 |
-| **Null許容性** | 暗黙的 | 明示的注釈 |
-| **Swift サポート** | 基本的なブリッジング | 完全な Swift 6 統合 |
-| **Swift 6 の基底クラス** | `IMKInputController`（破損） | `IMKInputSessionController`（動作） |
+| 項目 | InputMethodKit | IMKSwift |
+|---------|----------------|----------|
+| **並行性** | 隔離なし | 完全な `@MainActor` 隔離 |
+| **型安全性** | 裸の `id` 型 | 具体的で名前のある型 |
+| **Null 許容性** | 暗黙 | 明示的な注記 |
+| **Swift 対応** | 基本的なブリッジ | 完全な Swift 6 統合 |
+| **Swift 6 の基底クラス** | `IMKInputController`（使用不可） | `IMKInputSessionController`（使用可） |
+| **コントローラ・ライフタイム** | CapsLock の切り替えごとに孤児コントローラを漏らす。`sessionFinished:` は決して来ない | アドレス索引の追跡、KVC 剪定、遅延解体、ラッパー終了 |
+| **クライアント束縛** | 暗黙で、プロキシ変動後に失効 | イベントごとに再確立 |
+| **可観測性** | 沈黙 | 安定したログ語彙と、診断専用の 4 つのスイッチ |
 
 ## 関連プロジェクト
 
